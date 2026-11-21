@@ -12,7 +12,6 @@ import {
     Megaphone,
     Store,
     RefreshCw,
-    Globe,
     ChevronLeft,
     ChevronRight,
     ChevronDown,
@@ -25,20 +24,22 @@ import {
     Layers,
     TrendingUp,
     Calendar,
+    FileText,
+    type LucideIcon,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 
 interface SubMenuItem {
     name: string;
     href: string;
-    icon: any;
+    icon: LucideIcon;
     feature: string;
 }
 
 interface NavItem {
     name: string;
     href?: string;
-    icon: any;
+    icon: LucideIcon;
     feature?: string;
     children?: SubMenuItem[];
 }
@@ -70,9 +71,11 @@ const navigation: NavItem[] = [
     },
     {
         name: "Analytics",
-        href: "/analytics",
         icon: BarChart3,
-        feature: "analytics",
+        children: [
+            { name: "Marketing Analytics", href: "/analytics", icon: BarChart3, feature: "analytics" },
+            { name: "Management Reports", href: "/analytics/reports", icon: FileText, feature: "analytics" },
+        ],
     },
     {
         name: "Centralised Data",
@@ -131,7 +134,7 @@ export function Sidebar({
     const { data: session } = useSession();
     const [openSubmenus, setOpenSubmenus] = useState<Record<string, boolean>>({});
 
-    const userRole = (session?.user as any)?.role;
+    const userRole = (session?.user as { role?: string } | undefined)?.role;
     const allowedFeatures =
         (session?.user as { allowed_features?: string[] } | undefined)
             ?.allowed_features || ["overview", "tiktok", "shopee", "ads", "analytics", "connected_systems", "reality_sales", "event_analysis", "feedback", "test_field"];
@@ -161,9 +164,10 @@ export function Sidebar({
 
     const isItemActive = (href?: string) => {
         if (!href) return false;
-        return href === "/"
-            ? pathname === "/"
-            : pathname === href || pathname.startsWith(href + "/");
+        if (href === "/" || href === "/analytics" || href === "/shopee") {
+            return pathname === href;
+        }
+        return pathname === href || pathname.startsWith(href + "/");
     };
 
     const hasActiveChild = (children?: SubMenuItem[]) => {
@@ -173,8 +177,13 @@ export function Sidebar({
 
     // Auto-open parent submenu if child is active
     useEffect(() => {
-        filteredNavigation.forEach((item) => {
-            if (item.children && hasActiveChild(item.children)) {
+        navigation.forEach((item) => {
+            if (item.children && item.children.some((child) => {
+                if (child.href === "/" || child.href === "/analytics" || child.href === "/shopee") {
+                    return pathname === child.href;
+                }
+                return pathname === child.href || pathname.startsWith(child.href + "/");
+            })) {
                 setOpenSubmenus((prev) => ({ ...prev, [item.name]: true }));
             }
         });

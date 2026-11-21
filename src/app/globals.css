@@ -28,6 +28,9 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-brand-him: var(--brand-him);
+  --color-brand-weroca: var(--brand-weroca);
+  --color-brand-consortium: var(--brand-consortium);
   --radius: 0.5rem;
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: calc(var(--radius) - 1px);
@@ -61,6 +64,9 @@
   --chart-3: #22c55e;  /* Green */
   --chart-4: #f97316;   /* Orange */
   --chart-5: #a855f7;   /* Purple */
+  --brand-him: #004aad;        /* HIM Wellness Royal Blue */
+  --brand-weroca: #7c3aed;     /* Weroca Purple */
+  --brand-consortium: #1d4ed8; /* Consortium Executive Blue */
 }
 
 .dark {
@@ -89,6 +95,9 @@
   --chart-3: #22c55e;
   --chart-4: #f97316;
   --chart-5: #a855f7;
+  --brand-him: #004aad;
+  --brand-weroca: #7c3aed;
+  --brand-consortium: #1d4ed8;
 }
 
 @layer base {
@@ -259,4 +268,62 @@
 /* Ensure scroll behavior is instant */
 .lite-mode html {
   scroll-behavior: auto !important;
+}
+
+/* ── Executive Slide Deck & Print Styles ────────────────────────────────── */
+.report-slide-page {
+  aspect-ratio: 16 / 9;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+@media print {
+  @page {
+    size: 1280px 720px landscape;
+    margin: 0;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    print-color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
+  }
+
+  aside,
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+
+  main#main-content {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+  }
+
+  .report-slide-page {
+    width: 1280px !important;
+    height: 720px !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    print-color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
+  }
+
+  .report-slide-page:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
 }

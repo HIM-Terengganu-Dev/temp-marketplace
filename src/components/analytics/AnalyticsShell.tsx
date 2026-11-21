@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { BarChart3, Activity, Target } from "lucide-react";
+import Link from "next/link";
+import { BarChart3, Activity, Target, FileText } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface AnalyticsShellProps {
@@ -25,32 +26,42 @@ export function AnalyticsShell({ currentTab, onTabChange, children }: AnalyticsS
                     </p>
                 </div>
                 
-                {/* Tab switcher buttons in header */}
-                <div className="w-full sm:w-auto flex items-center gap-1.5 bg-muted/50 dark:bg-muted/30 border border-border dark:border-border/80 rounded-xl p-1 overflow-x-auto touch-scroll">
-                    <button
-                        onClick={() => onTabChange("funnel")}
-                        className={cn(
-                            "flex-1 sm:flex-initial text-xs font-bold px-3 sm:px-4 py-2 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap",
-                            currentTab === "funnel"
-                                ? "bg-primary text-white shadow-md shadow-primary/20"
-                                : "text-muted-foreground hover:text-foreground dark:text-muted-foreground dark:hover:text-white"
-                        )}
+                {/* Tab switcher buttons + Management Reports link in header */}
+                <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
+                    <div className="flex-1 sm:flex-initial flex items-center gap-1.5 bg-muted/50 dark:bg-muted/30 border border-border dark:border-border/80 rounded-xl p-1 overflow-x-auto touch-scroll">
+                        <button
+                            onClick={() => onTabChange("funnel")}
+                            className={cn(
+                                "flex-1 sm:flex-initial text-xs font-bold px-3 sm:px-4 py-2 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap",
+                                currentTab === "funnel"
+                                    ? "bg-primary text-white shadow-md shadow-primary/20"
+                                    : "text-muted-foreground hover:text-foreground dark:text-muted-foreground dark:hover:text-white"
+                            )}
+                        >
+                            <Activity className="h-3.5 w-3.5" />
+                            Funnel Overview
+                        </button>
+                        <button
+                            onClick={() => onTabChange("mtd")}
+                            className={cn(
+                                "flex-1 sm:flex-initial text-xs font-bold px-3 sm:px-4 py-2 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap",
+                                currentTab === "mtd"
+                                    ? "bg-primary text-white shadow-md shadow-primary/20"
+                                    : "text-muted-foreground hover:text-foreground dark:text-muted-foreground dark:hover:text-white"
+                            )}
+                        >
+                            <Target className="h-3.5 w-3.5" />
+                            MTD Performance Report
+                        </button>
+                    </div>
+
+                    <Link
+                        href="/analytics/reports"
+                        className="text-xs font-bold px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 whitespace-nowrap bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-400 border border-indigo-500/30 shadow-sm"
                     >
-                        <Activity className="h-3.5 w-3.5" />
-                        Funnel Overview
-                    </button>
-                    <button
-                        onClick={() => onTabChange("mtd")}
-                        className={cn(
-                            "flex-1 sm:flex-initial text-xs font-bold px-3 sm:px-4 py-2 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap",
-                            currentTab === "mtd"
-                                ? "bg-primary text-white shadow-md shadow-primary/20"
-                                : "text-muted-foreground hover:text-foreground dark:text-muted-foreground dark:hover:text-white"
-                        )}
-                    >
-                        <Target className="h-3.5 w-3.5" />
-                        MTD Performance Report
-                    </button>
+                        <FileText className="h-3.5 w-3.5" />
+                        Management Reports
+                    </Link>
                 </div>
             </div>
 
