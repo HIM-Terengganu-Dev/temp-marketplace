@@ -16,7 +16,7 @@ export interface ShopCredentials {
  * it automatically refreshes the token using the refresh token and updates the DB.
  * Falls back to environment variables if database lookup fails.
  */
-export async function getShopCredentials(shopNumber: number): Promise<ShopCredentials | null> {
+export async function getShopCredentials(shopNumber: number, forceRefresh = false): Promise<ShopCredentials | null> {
     try {
         const result = await query(`
             SELECT shop_number, shop_name, shop_id, access_token, refresh_token, shop_cipher, access_token_expire_in, updated_at
@@ -32,8 +32,8 @@ export async function getShopCredentials(shopNumber: number): Promise<ShopCreden
             const appKey = cleanEnv(process.env.TIKTOK_SHOP_APP_KEY);
             const appSecret = cleanEnv(process.env.TIKTOK_SHOP_APP_SECRET);
             
-            let needsRefresh = false;
-            if (shop.updated_at && appKey && appSecret) {
+            let needsRefresh = forceRefresh;
+            if (!needsRefresh && shop.updated_at && appKey && appSecret) {
                 const updatedAt = new Date(shop.updated_at);
                 const expireInSec = shop.access_token_expire_in ? Number(shop.access_token_expire_in) : 86400; // default 24h
                 const expiryTime = updatedAt.getTime() + (expireInSec * 1000);

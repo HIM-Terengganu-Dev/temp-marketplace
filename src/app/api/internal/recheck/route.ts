@@ -3,6 +3,8 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { performRecheckSync } from '@/app/api/cron/recheck/route';
 
+export const maxDuration = 300;
+
 /**
  * Internal endpoint for the recheck trigger.
  * Authenticated dashboard users can trigger a data recheck directly.

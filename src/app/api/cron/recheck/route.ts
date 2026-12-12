@@ -3,6 +3,8 @@ import { fetchShopGMV, fetchShopROAS, SHOPS } from '@/lib/metrics-fetcher';
 import { fetchShopeeShopPerformance, getConnectedShopeeShops, getValidShopeeToken, fetchShopeeGMVAndOrders } from '@/lib/shopee-client';
 import { query } from '@/lib/db';
 
+export const maxDuration = 300;
+
 /**
  * Manual Data Recheck & Backfill Endpoint
  *

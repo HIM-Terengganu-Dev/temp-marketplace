@@ -150,15 +150,15 @@ export async function fetchShopGMV(shopNumber: number, startDateStr: string, end
     const startTime = Math.floor(start.getTime() / 1000);
     const endTime = Math.floor(end.getTime() / 1000);
 
-    const shopCredentials = await getShopCredentials(shopNumber);
+    let shopCredentials = await getShopCredentials(shopNumber);
     if (!shopCredentials) {
         throw new Error(`Failed to get credentials for shop ${shopNumber}`);
     }
 
     const appKey = cleanEnv(process.env.TIKTOK_SHOP_APP_KEY);
     const appSecret = cleanEnv(process.env.TIKTOK_SHOP_APP_SECRET);
-    const accessToken = shopCredentials.access_token;
-    const shopCipher = shopCredentials.shop_cipher;
+    let accessToken = shopCredentials.access_token;
+    let shopCipher = shopCredentials.shop_cipher;
 
     if (!appKey || !appSecret || !accessToken || !shopCipher) {
         throw new Error('Missing TikTok Shop App Key, App Secret or Cipher');
@@ -169,60 +169,115 @@ export async function fetchShopGMV(shopNumber: number, startDateStr: string, end
     let hasMore = true;
     let totalGMV = 0;
     let totalCogs = 0;
+    let refreshedTokenOnce = false;
 
     while (hasMore) {
-        const queryParams: any = {
-            access_token: accessToken,
-            app_key: appKey,
-            shop_cipher: shopCipher,
-            shop_id: '',
-            version: VERSION_SHOP,
-            page_size: 50
-        };
+        let pageData: any = null;
+        const MAX_PAGE_RETRIES = 3;
 
-        if (nextPageToken) {
-            queryParams.page_token = nextPageToken;
-        }
+        for (let attempt = 1; attempt <= MAX_PAGE_RETRIES; attempt++) {
+            const queryParams: any = {
+                access_token: accessToken,
+                app_key: appKey,
+                shop_cipher: shopCipher,
+                shop_id: '',
+                version: VERSION_SHOP,
+                page_size: 100
+            };
 
-        const baseUrlWithoutSlash = BASE_URL_SHOP.endsWith('/') ? BASE_URL_SHOP.slice(0, -1) : BASE_URL_SHOP;
-
-        const sortedKeys = Object.keys(queryParams).sort();
-        const queryString = sortedKeys
-            .map(key => `${key}=${encodeURIComponent(queryParams[key])}`)
-            .join('&');
-
-        const urlForSignature = `${baseUrlWithoutSlash}${ENDPOINT_SHOP}?${queryString}`;
-
-        const requestBody = {
-            create_time_ge: startTime,
-            create_time_lt: endTime
-        };
-
-        const signatureResult = tiktokShop.signByUrl(urlForSignature, appSecret, requestBody);
-
-        const finalQueryParams: any = { ...queryParams };
-        finalQueryParams.sign = signatureResult.signature;
-        finalQueryParams.timestamp = signatureResult.timestamp;
-
-        const finalSortedKeys = Object.keys(finalQueryParams).sort();
-        const finalQueryString = finalSortedKeys
-            .map(key => `${key}=${encodeURIComponent(finalQueryParams[key])}`)
-            .join('&');
-
-        const finalUrl = `${baseUrlWithoutSlash}${ENDPOINT_SHOP}?${finalQueryString}`;
-
-        const response = await axios.post(finalUrl, requestBody, {
-            headers: {
-                'x-tts-access-token': accessToken,
-                'Content-Type': 'application/json'
+            if (nextPageToken) {
+                queryParams.page_token = nextPageToken;
             }
-        });
 
-        if (response.data.code !== 0) {
-            throw new Error(response.data.message || 'TikTok API Error');
+            const baseUrlWithoutSlash = BASE_URL_SHOP.endsWith('/') ? BASE_URL_SHOP.slice(0, -1) : BASE_URL_SHOP;
+
+            const sortedKeys = Object.keys(queryParams).sort();
+            const queryString = sortedKeys
+                .map(key => `${key}=${encodeURIComponent(queryParams[key])}`)
+                .join('&');
+
+            const urlForSignature = `${baseUrlWithoutSlash}${ENDPOINT_SHOP}?${queryString}`;
+
+            const requestBody = {
+                create_time_ge: startTime,
+                create_time_lt: endTime
+            };
+
+            const signatureResult = tiktokShop.signByUrl(urlForSignature, appSecret, requestBody);
+
+            const finalQueryParams: any = { ...queryParams };
+            finalQueryParams.sign = signatureResult.signature;
+            finalQueryParams.timestamp = signatureResult.timestamp;
+
+            const finalSortedKeys = Object.keys(finalQueryParams).sort();
+            const finalQueryString = finalSortedKeys
+                .map(key => `${key}=${encodeURIComponent(finalQueryParams[key])}`)
+                .join('&');
+
+            const finalUrl = `${baseUrlWithoutSlash}${ENDPOINT_SHOP}?${finalQueryString}`;
+
+            try {
+                const response = await axios.post(finalUrl, requestBody, {
+                    headers: {
+                        'x-tts-access-token': accessToken,
+                        'Content-Type': 'application/json'
+                    },
+                    timeout: 15000
+                });
+
+                if (response.data.code === 0) {
+                    pageData = response.data.data;
+                    break;
+                }
+
+                const apiCode = response.data.code;
+                const apiMsg = response.data.message || 'TikTok API Error';
+                const isTokenError =
+                    apiCode === 105002 ||
+                    apiCode === 105003 ||
+                    apiCode === 105004 ||
+                    /token|expired|invalid.*access|unauthorized/i.test(apiMsg);
+
+                if (isTokenError && !refreshedTokenOnce) {
+                    refreshedTokenOnce = true;
+                    console.warn(`[fetchShopGMV] Token error for Shop ${shopNumber} (code ${apiCode}: ${apiMsg}). Forcing token refresh...`);
+                    const freshCreds = await getShopCredentials(shopNumber, true);
+                    if (freshCreds?.access_token) {
+                        shopCredentials = freshCreds;
+                        accessToken = freshCreds.access_token;
+                        shopCipher = freshCreds.shop_cipher;
+                        continue;
+                    }
+                }
+
+                const isRateLimit = apiCode === 36009004 || /rate.?limit|too many|busy/i.test(apiMsg);
+                if (isRateLimit && attempt < MAX_PAGE_RETRIES) {
+                    const delay = 1000 * attempt;
+                    console.warn(`[fetchShopGMV] Rate limit for Shop ${shopNumber} on attempt ${attempt}/${MAX_PAGE_RETRIES}. Retrying in ${delay}ms...`);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                    continue;
+                }
+
+                throw new Error(`${apiMsg} (code: ${apiCode})`);
+            } catch (err: any) {
+                const status = err?.response?.status;
+                const isTransient =
+                    !err?.response ||
+                    status === 429 ||
+                    (status >= 500 && status < 600) ||
+                    ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'ENOTFOUND'].includes(err?.code);
+
+                if (isTransient && attempt < MAX_PAGE_RETRIES) {
+                    const delay = 1000 * attempt;
+                    console.warn(`[fetchShopGMV] Transient error for Shop ${shopNumber} on attempt ${attempt}/${MAX_PAGE_RETRIES}: ${err.message}. Retrying in ${delay}ms...`);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                    continue;
+                }
+                throw err;
+            }
         }
 
-        const data = response.data.data;
+        const data = pageData || {};
         const orders = data.orders || [];
 
         if (orders.length > 0) {
@@ -401,6 +456,60 @@ export async function fetchShopAnalytics(shopNumber: number, startDateStr: strin
 }
 
 
+async function fetchTikTokAdsJson(url: string, accessToken: string, label: string): Promise<any> {
+    const MAX_RETRIES = 4;
+    let delayMs = 1000;
+
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        try {
+            const response = await fetch(url, {
+                method: 'GET',
+                headers: {
+                    'Access-Token': accessToken,
+                    'Content-Type': 'application/json'
+                },
+                signal: AbortSignal.timeout(15000)
+            });
+
+            if ((response.status === 429 || response.status >= 500) && attempt < MAX_RETRIES) {
+                console.warn(`[${label}] HTTP ${response.status} on attempt ${attempt}/${MAX_RETRIES}. Retrying in ${delayMs}ms...`);
+                await new Promise(resolve => setTimeout(resolve, delayMs));
+                delayMs *= 2;
+                continue;
+            }
+
+            const data = await response.json();
+
+            if (data.code === 40100) {
+                if (attempt < MAX_RETRIES) {
+                    console.warn(`[${label}] Rate limit (40100) on attempt ${attempt}/${MAX_RETRIES}. Retrying in ${delayMs}ms...`);
+                    await new Promise(resolve => setTimeout(resolve, delayMs));
+                    delayMs *= 2;
+                    continue;
+                }
+                throw new Error(`${label} rate limit persisted after ${MAX_RETRIES} retries (code: 40100)`);
+            }
+
+            if (data.code !== 0) {
+                throw new Error(`${label} error: ${data.message} (code: ${data.code})`);
+            }
+
+            return data;
+        } catch (error: any) {
+            const isAlreadyApiError = error?.message?.startsWith(label);
+            if (!isAlreadyApiError && attempt < MAX_RETRIES) {
+                console.warn(`[${label}] Transient error on attempt ${attempt}/${MAX_RETRIES}: ${error.message}. Retrying in ${delayMs}ms...`);
+                await new Promise(resolve => setTimeout(resolve, delayMs));
+                delayMs *= 2;
+                continue;
+            }
+            throw error;
+        }
+    }
+
+    throw new Error(`${label} failed after ${MAX_RETRIES} attempts`);
+}
+
 async function getGMVMaxCampaignIds(accessToken: string, advertiserId: string, promotionType: string): Promise<Set<string>> {
     const campaignIds = new Set<string>();
     let page = 1;
@@ -415,41 +524,32 @@ async function getGMVMaxCampaignIds(accessToken: string, advertiserId: string, p
         });
 
         const url = `${BASE_URL_ADS}/open_api/${API_VERSION_ADS}/gmv_max/campaign/get/?${params.toString()}`;
+        const data = await fetchTikTokAdsJson(url, accessToken, `GMV Max Campaigns (${promotionType})`);
 
-        try {
-            const response = await fetch(url, {
-                method: 'GET',
-                headers: {
-                    'Access-Token': accessToken,
-                    'Content-Type': 'application/json'
-                }
-            });
+        const list = data.data?.list || [];
+        list.forEach((c: any) => campaignIds.add(c.campaign_id));
 
-            const data = await response.json();
-            if (data.code !== 0) {
-                throw new Error(`TikTok API Error fetching GMV Max campaigns: ${data.message} (code: ${data.code})`);
-            }
-
-            const list = data.data?.list || [];
-            list.forEach((c: any) => campaignIds.add(c.campaign_id));
-
-            const pageInfo = data.data?.page_info;
-            if (page >= (pageInfo?.total_page || 1)) {
-                hasMore = false;
-            } else {
-                page++;
-            }
-        } catch (error: any) {
-            console.error(`Error in getGMVMaxCampaignIds:`, error.message || error);
-            throw error;
+        const pageInfo = data.data?.page_info;
+        if (page >= (pageInfo?.total_page || 1)) {
+            hasMore = false;
+        } else {
+            page++;
         }
     }
 
     return campaignIds;
 }
 
-async function fetchGMVMaxCost(accessToken: string, advertiserId: string, shopId: string, startDate: string, endDate: string, promotionType: string): Promise<number> {
-    const validCampaignIds = await getGMVMaxCampaignIds(accessToken, advertiserId, promotionType);
+async function fetchGMVMaxCost(
+    accessToken: string,
+    advertiserId: string,
+    shopId: string,
+    startDate: string,
+    endDate: string,
+    promotionType: string,
+    preloadedCampaignIds?: Set<string>
+): Promise<number> {
+    const validCampaignIds = preloadedCampaignIds ?? await getGMVMaxCampaignIds(accessToken, advertiserId, promotionType);
 
     const params = new URLSearchParams({
         advertiser_id: advertiserId,
@@ -462,111 +562,42 @@ async function fetchGMVMaxCost(accessToken: string, advertiserId: string, shopId
     });
 
     const url = `${BASE_URL_ADS}/open_api/${API_VERSION_ADS}/gmv_max/report/get/?${params.toString()}`;
+    const data = await fetchTikTokAdsJson(url, accessToken, `GMV Max Report (${promotionType})`);
 
-    const MAX_RETRIES = 3;
-    let delayMs = 1000; // start at 1 second, doubles each retry
+    const list = data.data?.list || [];
+    const filteredList = list.filter((item: any) => validCampaignIds.has(item.dimensions.campaign_id));
 
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-        try {
-            const response = await fetch(url, {
-                method: 'GET',
-                headers: {
-                    'Access-Token': accessToken,
-                    'Content-Type': 'application/json'
-                }
-            });
+    let totalCost = 0;
+    filteredList.forEach((item: any) => {
+        totalCost += parseFloat(item.metrics.cost || 0);
+    });
 
-            const data = await response.json();
-
-            if (data.code === 40100) {
-                // Rate limit hit — wait and retry
-                console.warn(`[GMV Max] Rate limit (40100) on attempt ${attempt}/${MAX_RETRIES} for ${promotionType}. Retrying in ${delayMs}ms...`);
-                if (attempt < MAX_RETRIES) {
-                    await new Promise(resolve => setTimeout(resolve, delayMs));
-                    delayMs *= 2;
-                    continue;
-                } else {
-                    throw new Error(`TikTok GMV Max report API rate limit persisted after ${MAX_RETRIES} retries.`);
-                }
-            }
-
-            if (data.code !== 0) {
-                throw new Error(`TikTok GMV Max report error: ${data.message} (code: ${data.code})`);
-            }
-
-            const list = data.data?.list || [];
-            const filteredList = list.filter((item: any) => validCampaignIds.has(item.dimensions.campaign_id));
-
-            let totalCost = 0;
-            filteredList.forEach((item: any) => {
-                totalCost += parseFloat(item.metrics.cost || 0);
-            });
-
-            return totalCost;
-        } catch (error: any) {
-            console.error('Error fetching GMV Max cost:', error.message || error);
-            throw error;
-        }
-    }
-
-    throw new Error(`TikTok GMV Max report fetch failed after retries loop`);
+    return totalCost;
 }
 
 async function getGMVMaxCampaignIdsForAccount(advertiserId: string, accessToken: string): Promise<Set<string>> {
     const gmvMaxIds = new Set<string>();
 
     for (const promotionType of ['PRODUCT_GMV_MAX', 'LIVE_GMV_MAX']) {
-        let page = 1;
-        let hasMore = true;
-
-        while (hasMore) {
-            const params = new URLSearchParams({
-                advertiser_id: advertiserId,
-                filtering: JSON.stringify({ gmv_max_promotion_types: [promotionType] }),
-                page: page.toString(),
-                page_size: '100'
-            });
-
-            const url = `${BASE_URL_ADS}/open_api/${API_VERSION_ADS}/gmv_max/campaign/get/?${params.toString()}`;
-
-            try {
-                const response = await fetch(url, {
-                    method: 'GET',
-                    headers: {
-                        'Access-Token': accessToken,
-                        'Content-Type': 'application/json'
-                    }
-                });
-
-                const data = await response.json();
-                if (data.code !== 0) {
-                    throw new Error(`TikTok API Error fetching GMV Max campaign IDs for account: ${data.message} (code: ${data.code})`);
-                }
-
-                const list = data.data?.list || [];
-                list.forEach((c: any) => gmvMaxIds.add(c.campaign_id));
-
-                const pageInfo = data.data?.page_info;
-                if (page >= (pageInfo?.total_page || 1)) {
-                    hasMore = false;
-                } else {
-                    page++;
-                }
-            } catch (error: any) {
-                console.error(`Error in getGMVMaxCampaignIdsForAccount:`, error.message || error);
-                throw error;
-            }
-        }
+        const ids = await getGMVMaxCampaignIds(accessToken, advertiserId, promotionType);
+        ids.forEach(id => gmvMaxIds.add(id));
     }
 
     return gmvMaxIds;
 }
 
-async function fetchManualCampaignSpend(advertiserId: string, accessToken: string, startDate: string, endDate: string, shopId?: string): Promise<number> {
+async function fetchManualCampaignSpend(
+    advertiserId: string,
+    accessToken: string,
+    startDate: string,
+    endDate: string,
+    shopId?: string,
+    preloadedGmvMaxIds?: Set<string>
+): Promise<number> {
     let totalSpend = 0;
 
     try {
-        const gmvMaxIds = await getGMVMaxCampaignIdsForAccount(advertiserId, accessToken);
+        const gmvMaxIds = preloadedGmvMaxIds ?? await getGMVMaxCampaignIdsForAccount(advertiserId, accessToken);
 
         let page = 1;
         let hasMore = true;
@@ -591,20 +622,7 @@ async function fetchManualCampaignSpend(advertiserId: string, accessToken: strin
 
             const params = new URLSearchParams(paramObj);
             const url = `${BASE_URL_ADS}/open_api/${API_VERSION_ADS}/report/integrated/get/?${params.toString()}`;
-
-            const response = await fetch(url, {
-                method: 'GET',
-                headers: {
-                    'Access-Token': accessToken,
-                    'Content-Type': 'application/json'
-                }
-            });
-
-            const data = await response.json();
-
-            if (data.code !== 0) {
-                throw new Error(`TikTok report API Error: ${data.message} (code: ${data.code})`);
-            }
+            const data = await fetchTikTokAdsJson(url, accessToken, 'TikTok Manual Campaign Spend');
 
             const list = data.data?.list || [];
 
@@ -643,17 +661,9 @@ async function fetchTikTokAdImpressionsAndClicks(advertiserId: string, accessTok
         });
 
         const url = `${BASE_URL_ADS}/open_api/${API_VERSION_ADS}/report/integrated/get/?${params.toString()}`;
+        const data = await fetchTikTokAdsJson(url, accessToken, 'TikTok Ad Impressions');
 
-        const response = await fetch(url, {
-            method: 'GET',
-            headers: {
-                'Access-Token': accessToken,
-                'Content-Type': 'application/json'
-            }
-        });
-
-        const data = await response.json();
-        if (data.code === 0 && data.data?.list?.length > 0) {
+        if (data.data?.list?.length > 0) {
             let totalImp = 0;
             let totalThruplay = 0;
             let totalClicks = 0;
@@ -685,17 +695,22 @@ export async function fetchShopROAS(shopNumber: number, startDateStr: string, en
     let liveGMVMaxCost = 0;
     let productGMVMaxCost = 0;
     let manualCampaignSpend = 0;
+    let combinedGmvMaxIds: Set<string> | undefined;
 
     if (shopConfig.hasGMVCampaigns) {
-        // Serialize these to avoid concurrent Ads API pressure which can trigger rate limits
-        liveGMVMaxCost = await fetchGMVMaxCost(accessToken, shopConfig.advertiserId, shopConfig.shopId, startDateStr, endDateStr, 'LIVE_GMV_MAX');
-        productGMVMaxCost = await fetchGMVMaxCost(accessToken, shopConfig.advertiserId, shopConfig.shopId, startDateStr, endDateStr, 'PRODUCT_GMV_MAX');
+        // Fetch GMV Max campaign IDs once per promotion type and reuse for both cost and manual spend exclusion
+        const liveIds = await getGMVMaxCampaignIds(accessToken, shopConfig.advertiserId, 'LIVE_GMV_MAX');
+        const productIds = await getGMVMaxCampaignIds(accessToken, shopConfig.advertiserId, 'PRODUCT_GMV_MAX');
+        combinedGmvMaxIds = new Set<string>([...liveIds, ...productIds]);
+
+        liveGMVMaxCost = await fetchGMVMaxCost(accessToken, shopConfig.advertiserId, shopConfig.shopId, startDateStr, endDateStr, 'LIVE_GMV_MAX', liveIds);
+        productGMVMaxCost = await fetchGMVMaxCost(accessToken, shopConfig.advertiserId, shopConfig.shopId, startDateStr, endDateStr, 'PRODUCT_GMV_MAX', productIds);
     }
 
     // FIX: For shops sharing an advertiser (Shop 3 & 4), manual spend is already 0
     // since all their campaigns are GMV Max. fetchManualCampaignSpend is still
     // called but will return 0 because all campaign IDs are in the GMV Max exclusion set.
-    manualCampaignSpend = await fetchManualCampaignSpend(shopConfig.advertiserId, accessToken, startDateStr, endDateStr, shopConfig.shopId);
+    manualCampaignSpend = await fetchManualCampaignSpend(shopConfig.advertiserId, accessToken, startDateStr, endDateStr, shopConfig.shopId, combinedGmvMaxIds);
 
     // Fetch real ad impressions, thruplay, and clicks from Marketing API
     const { impressions, thruplay, clicks } = await fetchTikTokAdImpressionsAndClicks(shopConfig.advertiserId, accessToken, startDateStr, endDateStr);
